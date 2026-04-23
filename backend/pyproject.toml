@@ -16,6 +16,7 @@ dependencies = [
     "langchain-core>=0.2.0",
     "langchain-anthropic>=0.1.15",
     "langchain-openai>=0.1.8",
+    "langchain-google-genai>=2.0.0",
     "langchain-community>=0.2.0",
     "sqlalchemy[asyncio]>=2.0.30",
     "asyncpg>=0.29.0",
@@ -35,6 +36,8 @@ target-version = ["py311"]
 
 [tool.ruff]
 line-length = 88
+
+[tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "ANN"]
 ignore = ["ANN101", "ANN102"]
 

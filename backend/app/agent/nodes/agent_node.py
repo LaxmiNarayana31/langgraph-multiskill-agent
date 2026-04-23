@@ -14,11 +14,11 @@ It must NOT access skill_states of any other skill.
 """
 import json
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from app.agent.skills.registry import skill_registry
 from app.agent.state import AgentState
-from app.config import settings
+from app.services.llm_factory import get_llm
 from app.services.token_budget import budget_manager, count_tokens
 
 
@@ -59,9 +59,6 @@ def _build_system_prompt(
 
 async def agent_node(state: AgentState) -> dict:  # type: ignore[return]
     """Single agent node that handles all skills via dynamic configuration."""
-    from langchain_anthropic import ChatAnthropic  # noqa: PLC0415
-    from langchain_openai import ChatOpenAI  # noqa: PLC0415
-
     active_skill = state.get("active_skill") or "research_analyst"
     skill_def = skill_registry.get(active_skill)
 
@@ -103,11 +100,8 @@ async def agent_node(state: AgentState) -> dict:  # type: ignore[return]
 
     messages.append(HumanMessage(content=state["user_message"]))
 
-    # ── Instantiate LLM with skill's tools bound ──────────────────────────
-    if settings.llm_provider == "anthropic":
-        llm = ChatAnthropic(model=settings.llm_model, max_tokens=2048)  # type: ignore[call-arg]
-    else:
-        llm = ChatOpenAI(model=settings.llm_model, max_tokens=2048)  # type: ignore[call-arg]
+    # ── Instantiate LLM via factory — supports anthropic | openai | gemini ──
+    llm = get_llm(max_tokens=2048)
 
     if skill_def.tools:
         llm = llm.bind_tools(skill_def.tools)  # type: ignore[assignment]

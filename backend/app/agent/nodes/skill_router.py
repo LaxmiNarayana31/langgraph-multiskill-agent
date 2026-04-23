@@ -14,7 +14,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.agent.skills.registry import skill_registry
 from app.agent.state import AgentState
-from app.config import settings
+from app.services.llm_factory import get_router_llm
 
 ROUTER_SYSTEM_PROMPT = """You are a lightweight intent classifier for a multi-skill AI assistant.
 
@@ -41,9 +41,6 @@ Respond ONLY with valid JSON (no markdown, no preamble):
 
 async def skill_router_node(state: AgentState) -> dict:  # type: ignore[return]
     """Lightweight router — classifies intent, sets active_skill."""
-    from langchain_anthropic import ChatAnthropic  # noqa: PLC0415
-    from langchain_openai import ChatOpenAI  # noqa: PLC0415
-
     current_skill = state.get("active_skill")
     user_message = state["user_message"]
 
@@ -52,14 +49,14 @@ async def skill_router_node(state: AgentState) -> dict:  # type: ignore[return]
         for s in skill_registry.list_skills()
     )
 
-    # Use a fast, cheap model call for routing
-    if settings.llm_provider == "anthropic":
-        llm = ChatAnthropic(model="claude-haiku-4-5-20251001", max_tokens=256)  # type: ignore[call-arg]
-    else:
-        llm = ChatOpenAI(model="gpt-4o-mini", max_tokens=256)  # type: ignore[call-arg]
+    # Use the cheap/fast router model (auto-selected per provider)
+    llm = get_router_llm(max_tokens=256)
 
     prompt = ROUTER_SYSTEM_PROMPT.format(skill_list=skill_list)
-    context = f"Current active skill: {current_skill or 'none'}\nUser message: {user_message}"
+    context = (
+        f"Current active skill: {current_skill or 'none'}\n"
+        f"User message: {user_message}"
+    )
 
     response = await llm.ainvoke(
         [
@@ -68,8 +65,16 @@ async def skill_router_node(state: AgentState) -> dict:  # type: ignore[return]
         ]
     )
 
+    raw_content = str(response.content).strip()
+
+    # Strip markdown fences if the model wrapped JSON in ```json ... ```
+    if raw_content.startswith("```"):
+        raw_content = raw_content.split("```")[1]
+        if raw_content.startswith("json"):
+            raw_content = raw_content[4:]
+
     try:
-        decision = json.loads(str(response.content))
+        decision = json.loads(raw_content)
     except (json.JSONDecodeError, ValueError):
         # Fallback: continue with current skill or default to research_analyst
         decision = {
@@ -79,6 +84,11 @@ async def skill_router_node(state: AgentState) -> dict:  # type: ignore[return]
         }
 
     target_skill = decision.get("target_skill", current_skill or "research_analyst")
+
+    # Validate that target_skill is a known skill; fall back if not
+    if target_skill not in skill_registry.skill_ids():
+        target_skill = current_skill or "research_analyst"
+
     switched = (target_skill != current_skill) and (current_skill is not None)
 
     # On switch: generate handoff summary from previous skill's private state
@@ -110,17 +120,21 @@ async def skill_router_node(state: AgentState) -> dict:  # type: ignore[return]
     }
 
 
-async def _generate_handoff_summary(llm: object, handoff_prompt: str, skill_state: dict) -> str:
+async def _generate_handoff_summary(
+    llm: object, handoff_prompt: str, skill_state: dict
+) -> str:
     """Generate a brief handoff summary from the previous skill's private state."""
-    from langchain_anthropic import ChatAnthropic  # noqa: PLC0415
-    from langchain_openai import ChatOpenAI  # noqa: PLC0415
+    from langchain_core.language_models import BaseChatModel  # noqa: PLC0415
 
-    assert isinstance(llm, (ChatAnthropic, ChatOpenAI))
+    assert isinstance(llm, BaseChatModel)
     response = await llm.ainvoke(
         [
             SystemMessage(content=handoff_prompt),
             HumanMessage(
-                content=f"Current skill state:\n{json.dumps(skill_state, default=str, indent=2)}"
+                content=(
+                    f"Current skill state:\n"
+                    f"{json.dumps(skill_state, default=str, indent=2)}"
+                )
             ),
         ]
     )

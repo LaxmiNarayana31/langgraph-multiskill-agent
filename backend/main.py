@@ -2,12 +2,12 @@ import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import chat, conversations, health, skills
-from app.database import engine
-from app.models import Base
+from app.config import Base, engine
 
 logging.basicConfig(level=logging.INFO)
 
@@ -38,3 +38,7 @@ app.include_router(chat.router, prefix="/api/v1")
 app.include_router(conversations.router, prefix="/api/v1")
 app.include_router(skills.router, prefix="/api/v1")
 app.include_router(health.router, prefix="/api/v1")
+
+# Run the app
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True, log_level="info")

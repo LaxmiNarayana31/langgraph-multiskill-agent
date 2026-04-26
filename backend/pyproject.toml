@@ -14,9 +14,9 @@ dependencies = [
     "langgraph>=0.2.0",
     "langgraph-checkpoint-postgres>=1.0.0",
     "langchain-core>=0.2.0",
-    "langchain-anthropic>=0.1.15",
     "langchain-openai>=0.1.8",
     "langchain-google-genai>=2.0.0",
+    "langchain-groq>=0.1.0",
     "langchain-community>=0.2.0",
     "sqlalchemy[asyncio]>=2.0.30",
     "asyncpg>=0.29.0",
@@ -45,3 +45,6 @@ ignore = ["ANN101", "ANN102"]
 python_version = "3.11"
 strict = true
 ignore_missing_imports = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]

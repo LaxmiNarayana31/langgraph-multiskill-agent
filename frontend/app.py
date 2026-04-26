@@ -41,7 +41,7 @@ st.set_page_config(
     layout="wide",
 )
 
-# ── Custom CSS for premium look ───────────────────────────────────────────────
+# ==== Custom CSS for premium look====
 st.markdown(
     """
     <style>
@@ -137,7 +137,7 @@ init_session()
 skills = fetch_skills()
 skill_map = {s["skill_id"]: s for s in skills}
 
-# ── Sidebar ───────────────────────────────────────────────────────────────────
+# ==== Sidebar====
 with st.sidebar:
     st.markdown(
         """
@@ -261,7 +261,7 @@ with st.sidebar:
                 unsafe_allow_html=True,
             )
 
-# ── Main chat area ────────────────────────────────────────────────────────────
+# ==== Main chat area====
 st.markdown(
     """
     <div style="padding:8px 0 24px">

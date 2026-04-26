@@ -6,6 +6,7 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
 
 from app.models import SkillSession
 
@@ -33,8 +34,6 @@ async def close_skill_session(
     handoff_summary: str | None = None,
 ) -> None:
     """Mark the most-recent open session for a skill as ended."""
-    from datetime import datetime, timezone  # noqa: PLC0415
-
     result = await db.execute(
         select(SkillSession)
         .where(

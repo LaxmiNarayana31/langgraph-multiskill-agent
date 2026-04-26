@@ -1,6 +1,6 @@
 from langchain_core.tools import tool
 
-from app.config import settings
+from app.config.settings import settings
 
 
 @tool

@@ -1,7 +1,8 @@
 import httpx
+
 from langchain_core.tools import tool
 
-from app.config import settings
+from app.config.settings import settings
 
 
 @tool
@@ -10,7 +11,7 @@ async def grammar_checker_tool(text: str, language: str = "en-US") -> str:
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             response = await client.post(
-                settings.languagetool_url,
+                settings.LANGUAGETOOL_URL,
                 data={"text": text, "language": language},
             )
             response.raise_for_status()

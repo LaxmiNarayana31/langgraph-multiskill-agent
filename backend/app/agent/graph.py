@@ -2,19 +2,21 @@
 LangGraph StateGraph — the compiled graph.
 
 Graph structure:
-  START → skill_router → agent_node → tool_executor (if tool_calls) → agent_node (loop)
-                                    → skill_finaliser (if no tool_calls) → END
+  START -> skill_router -> agent_node -> tool_executor (if tool_calls) -> agent_node (loop)
+                                      -> skill_finaliser (if no tool_calls) -> END
 
 THERE IS ONE agent_node. Routing to different nodes per skill is WRONG.
 """
+
 from langgraph.graph import END, START, StateGraph
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.agent.nodes.agent_node import agent_node
 from app.agent.nodes.skill_finaliser import skill_finaliser_node
 from app.agent.nodes.skill_router import skill_router_node
 from app.agent.nodes.tool_executor import tool_executor_node
 from app.agent.state import AgentState
-from app.config import settings
+from app.config.settings import settings
 
 
 def _route_agent_output(state: AgentState) -> str:
@@ -45,16 +47,22 @@ def build_graph(checkpointer: object) -> object:
     return graph.compile(checkpointer=checkpointer)
 
 
-# Singleton graph instance (initialised at startup)
+# ==== Singleton graph + checkpointer ====
 _compiled_graph: object | None = None
+_checkpointer_ctx: object | None = None
 
 
 async def get_graph() -> object:
-    global _compiled_graph
+    global _compiled_graph, _checkpointer_ctx
     if _compiled_graph is None:
-        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # noqa: PLC0415
-
-        checkpointer = AsyncPostgresSaver.from_conn_string(settings.sync_database_url)
+        # AsyncPostgresSaver needs plain postgresql:// URL (not +psycopg)
+        db_url = (
+            f"postgresql://{settings.db_user}:{settings.db_password}"
+            f"@{settings.db_host}:{settings.db_port}/{settings.db_name}"
+        )
+        # from_conn_string returns an async context manager
+        _checkpointer_ctx = AsyncPostgresSaver.from_conn_string(db_url)
+        checkpointer = await _checkpointer_ctx.__aenter__()
         await checkpointer.setup()
         _compiled_graph = build_graph(checkpointer)
     return _compiled_graph

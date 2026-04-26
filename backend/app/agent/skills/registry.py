@@ -1,3 +1,5 @@
+import json
+
 from app.agent.skills.base import SkillDefinition
 from app.agent.skills.code_reviewer import code_reviewer_skill
 from app.agent.skills.research_analyst import research_analyst_skill
@@ -34,15 +36,12 @@ class SkillRegistry:
 
     def reload_from_config(self, config_path: str) -> None:
         """Hot-reload skills from a YAML/JSON config file (bonus feature)."""
-        import json  # noqa: PLC0415
-
         with open(config_path) as f:
             if config_path.endswith(".json"):
                 _data = json.load(f)
             else:
                 try:
-                    import yaml  # type: ignore[import-untyped]  # noqa: PLC0415
-
+                    import yaml  # noqa: PLC0415
                     _data = yaml.safe_load(f)
                 except ImportError:
                     raise RuntimeError("PyYAML not installed. Run: pip install pyyaml")

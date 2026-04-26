@@ -14,6 +14,6 @@ async def url_reader_tool(url: str) -> str:
         for tag in soup(["script", "style", "nav", "footer", "header"]):
             tag.decompose()
         text = soup.get_text(separator="\n", strip=True)
-        return text[:4000]  # limit to 4k chars
+        return text[:4000]
     except Exception as e:
         return f"URL read error: {e}"

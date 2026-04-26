@@ -25,7 +25,7 @@ async def skill_finaliser_node(state: AgentState) -> dict:  # type: ignore[retur
 
     final = switch_prefix + raw
 
-    tokens_approx = len(final.split()) * 4 // 3  # rough estimate
+    tokens_exact = state.get("actual_tokens_used", 0)
 
     return {
         "final_response": final,
@@ -33,7 +33,7 @@ async def skill_finaliser_node(state: AgentState) -> dict:  # type: ignore[retur
             "skill_id": active_skill,
             "skill_switched": bool(state.get("skill_switched_this_turn")),
             "previous_skill": state.get("previous_skill"),
-            "tokens_used": tokens_approx,
+            "tokens_used": tokens_exact,
             "output_format": skill_def.output_format,
         },
         "skill_switched_this_turn": False,  # reset

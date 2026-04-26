@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import get_graph
 from app.agent.state import AgentState
-from app.database import get_db
+from app.config import get_db
 from app.schemas import ChatRequest
 from app.services.conversation_service import get_or_create_conversation, record_turn
 from app.services.skill_session_service import (
@@ -20,6 +20,11 @@ from app.services.skill_session_service import (
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
+
+
+def _sse(data: dict) -> str:
+    """Format a dict as an SSE data line."""
+    return f"data: {json.dumps(data, default=str)}\n\n"
 
 
 @router.post("/chat")
@@ -34,7 +39,7 @@ async def chat(
 
     async def event_stream():  # type: ignore[return]
         graph = await get_graph()
-        config = {"configurable": {"thread_id": conversation_id}}
+        config = {"configurable": {"thread_id": conversation_id}, "recursion_limit": 25}
 
         # Get current state from checkpoint
         try:
@@ -61,18 +66,94 @@ async def chat(
             "llm_raw_response": None,
             "final_response": None,
             "response_metadata": None,
+            "_tool_iterations": 0,
         }
 
-        yield f"data: {json.dumps({'event': 'start', 'conversation_id': conversation_id})}\n\n"
+        logger.info("==== CHAT START | conv=%s | msg=%s ====", conversation_id, request.message[:80])
+        yield _sse({"event": "start", "conversation_id": conversation_id})
 
         final_state = None
         async for event in graph.astream(
             input_state, config=config, stream_mode="updates"
         ):
             for node_name, node_output in event.items():
-                yield f"data: {json.dumps({'event': 'node_update', 'node': node_name})}\n\n"
-                if node_name == "skill_finaliser" and node_output.get("final_response"):
-                    final_state = node_output
+
+                # ==== skill_router ====
+                if node_name == "skill_router":
+                    detail = {
+                        "event": "node_update",
+                        "node": "skill_router",
+                        "active_skill": node_output.get("active_skill"),
+                        "previous_skill": node_output.get("previous_skill"),
+                        "skill_switched": node_output.get("skill_switched_this_turn", False),
+                        "routing_reason": node_output.get("routing_reason"),
+                    }
+                    logger.info(
+                        "  [skill_router] skill=%s switched=%s reason=%s",
+                        detail["active_skill"], detail["skill_switched"], detail["routing_reason"],
+                    )
+                    yield _sse(detail)
+
+                # ==== agent_node ====
+                elif node_name == "agent_node":
+                    tool_calls = node_output.get("pending_tool_calls") or []
+                    tool_names = [tc["name"] for tc in tool_calls] if tool_calls else []
+                    raw_preview = (node_output.get("llm_raw_response") or "")[:200]
+                    detail = {
+                        "event": "node_update",
+                        "node": "agent_node",
+                        "has_tool_calls": bool(tool_calls),
+                        "tool_calls": tool_names,
+                        "tokens_used": node_output.get("actual_tokens_used", 0),
+                        "tool_iteration": node_output.get("_tool_iterations", 0),
+                        "response_preview": raw_preview if not tool_calls else None,
+                    }
+                    if tool_calls:
+                        logger.info(
+                            "  [agent_node] calling tools: %s (iter=%d, tokens=%d)",
+                            tool_names, detail["tool_iteration"], detail["tokens_used"],
+                        )
+                    else:
+                        logger.info(
+                            "  [agent_node] text response (%d tokens): %s...",
+                            detail["tokens_used"], raw_preview[:80],
+                        )
+                    yield _sse(detail)
+
+                # ==== tool_executor ====
+                elif node_name == "tool_executor":
+                    results = node_output.get("tool_results") or []
+                    summaries = [
+                        {"tool": r.get("name", "?"), "length": len(r.get("content", ""))}
+                        for r in results
+                    ]
+                    detail = {
+                        "event": "node_update",
+                        "node": "tool_executor",
+                        "results_count": len(results),
+                        "results_summary": summaries,
+                    }
+                    logger.info("  [tool_executor] %d results: %s", len(results), summaries)
+                    yield _sse(detail)
+
+                # ==== skill_finaliser ====
+                elif node_name == "skill_finaliser":
+                    if node_output.get("final_response"):
+                        final_state = node_output
+                    detail = {
+                        "event": "node_update",
+                        "node": "skill_finaliser",
+                        "has_response": bool(node_output.get("final_response")),
+                        "response_length": len(node_output.get("final_response", "")),
+                    }
+                    logger.info(
+                        "  [skill_finaliser] response_len=%d",
+                        detail["response_length"],
+                    )
+                    yield _sse(detail)
+
+                else:
+                    yield _sse({"event": "node_update", "node": node_name})
 
         if final_state:
             meta = final_state.get("response_metadata", {}) or {}
@@ -91,9 +172,17 @@ async def chat(
                 "tokens_used": tokens_used,
                 "output_format": meta.get("output_format", "MARKDOWN"),
             }
-            yield f"data: {json.dumps(response_payload)}\n\n"
+            logger.info(
+                "==== CHAT DONE | skill=%s | tokens=%d | switched=%s ====",
+                skill_id, tokens_used, skill_switched,
+            )
+            logger.info(
+                "\n╔══════════════ FINAL RESPONSE ══════════════╗\n%s\n╚════════════════════════════════════════════╝",
+                final_state["final_response"],
+            )
+            yield _sse(response_payload)
 
-            # ── Update conversation metadata ──────────────────────────────
+            # ==== Update conversation metadata ====
             await record_turn(
                 db,
                 convo,
@@ -103,9 +192,8 @@ async def chat(
                 previous_skill=previous_skill,
             )
 
-            # ── Track skill sessions ──────────────────────────────────────
+            # ==== Track skill sessions ====
             if skill_switched and previous_skill:
-                # Close the previous skill's session
                 await close_skill_session(
                     db,
                     conversation_id=conversation_id,
@@ -114,14 +202,15 @@ async def chat(
                     .get(previous_skill, {})
                     .get("_handoff_summary"),
                 )
-                # Open a new session for the new skill
                 if skill_id:
                     await open_skill_session(db, conversation_id, skill_id)
             elif skill_id and convo.total_turns == 1:
-                # First turn ever — open the initial skill session
                 await open_skill_session(db, conversation_id, skill_id)
             elif skill_id:
                 await increment_turn(db, conversation_id, skill_id)
+        else:
+            logger.warning("==== CHAT DONE | NO final_response captured ====")
+            yield _sse({"event": "error", "message": "Agent did not produce a final response"})
 
         yield "data: [DONE]\n\n"
 

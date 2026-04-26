@@ -22,17 +22,18 @@ async def tool_executor_node(state: AgentState) -> dict:  # type: ignore[return]
             results.append(
                 {
                     "tool_call_id": call["id"],
+                    "name": call["name"],
                     "content": f"Error: tool '{call['name']}' not found for skill '{active_skill}'",
                 }
             )
             continue
         try:
             output = await tool.ainvoke(call["args"])
-            results.append({"tool_call_id": call["id"], "content": str(output)})
+            results.append({"tool_call_id": call["id"], "name": call["name"], "content": str(output)})
         except Exception as e:
-            results.append({"tool_call_id": call["id"], "content": f"Tool error: {e}"})
+            results.append({"tool_call_id": call["id"], "name": call["name"], "content": f"Tool error: {e}"})
 
     return {
         "tool_results": results,
-        "pending_tool_calls": None,
+        # Keep pending_tool_calls so agent_node can reconstruct the AIMessage
     }

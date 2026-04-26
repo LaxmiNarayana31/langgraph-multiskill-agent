@@ -124,23 +124,49 @@ cp .env.example .env
 ```
 Edit the `.env` file and fill out your granular database credentials (`DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME`), your `GROQ_API_KEY`, and `TAVILY_API_KEY`.
 
-### 3. Database Migrations
+### 3. Install Backend Dependencies
 ```bash
-# Initialize the backend environment and run migrations
 cd backend
-uv run alembic upgrade head
+# Create a virtual environment and activate it
+uv venv
+# Windows: .venv\Scripts\activate
+# Mac/Linux: source .venv/bin/activate
+
+# Install all backend dependencies
+uv sync
 ```
 
-### 4. Start the Backend Server
+### 4. Install Frontend Dependencies
+Open a second terminal:
 ```bash
-# Still inside the backend/ directory
+cd frontend
+# Create a virtual environment and activate it
+uv venv
+# Windows: .venv\Scripts\activate
+# Mac/Linux: source .venv/bin/activate
+
+# Install all frontend dependencies
+uv sync
+```
+
+### 5. Database Migrations
+In the backend terminal (with backend `.venv` activated):
+```bash
+alembic upgrade head
+```
+
+### 6. Start Servers
+
+**Start FastAPI Backend:**
+In the backend terminal:
+```bash
 uv run main.py
 # Server runs on http://localhost:8000
 ```
 
-### 5. Start the Streamlit Frontend (In a separate terminal)
+**Start Streamlit Frontend:**
+In the frontend terminal (with frontend `.venv` activated):
 ```bash
-cd eerly-multiskill-agent/frontend
 uv run streamlit run app.py --server.port 8501
 # App runs on http://localhost:8501
 ```

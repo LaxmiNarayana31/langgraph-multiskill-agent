@@ -79,201 +79,214 @@ context_window_budget (16,000 tokens)
     └── response_reservation        (2,000 tokens, always reserved)
 ```
 
-The `TokenBudgetManager` ensures the LLM never exceeds the context window by trimming the oldest conversation history first while always preserving the last 4 messages (2 turns).
+The system relies on actual exact tokens returned by the LLM metadata to efficiently manage token tracking, dynamically retaining the last 20 conversational turns (`MAX_HISTORY_TURNS`).
 
 ---
 
-## Local Setup (Docker — Recommended)
+## Local Setup
 
+The project uses `uv` for lightning-fast dependency management inside a unified monorepo.
+
+### 1. Prerequisites
+- Python 3.11+
+- Install `uv`: `pip install uv`
+- Running PostgreSQL instance (Aiven, Supabase, or Local)
+
+### 2. Clone and Configure
 ```bash
-# 1. Clone and enter the project
 git clone <repo-url>
 cd eerly-multiskill-agent
 
-# 2. Copy and fill the environment file
+# Create and configure the environment variables
 cp .env.example .env
-# Edit .env with your API keys:
-#   ANTHROPIC_API_KEY or OPENAI_API_KEY
-#   TAVILY_API_KEY
+```
+Edit the `.env` file and fill out your granular database credentials (`DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME`), your `GROQ_API_KEY` / `OPENAI_API_KEY`, and `TAVILY_API_KEY`.
 
-# 3. Start all services
-docker-compose up --build
+### 3. Install Dependencies
+```bash
+# This creates a single virtual environment (.venv) at the root and installs the package via hatchling.
+uv venv
+.venv\Scripts\activate          # Windows
+# or: source .venv/bin/activate  # macOS/Linux
 
-# Services:
-#   PostgreSQL → localhost:5432
-#   Backend    → http://localhost:8000
-#   Frontend   → http://localhost:8501
+uv sync
+```
+
+### 4. Database Migrations
+```bash
+# Run alembic migrations to create tables
+cd backend
+alembic upgrade head
+```
+
+### 5. Start Servers
+
+**Start FastAPI Backend:**
+```bash
+cd backend
+uv run .\main.py
+# Server runs on http://localhost:8000
+```
+
+**Start Streamlit Frontend (In a separate terminal):**
+```bash
+# Don't forget to activate the venv
+.venv\Scripts\activate
+cd frontend
+streamlit run app.py
+# App runs on http://localhost:8501
 ```
 
 ---
 
-## Without Docker — Manual Setup
+## Docker Setup (Alternative)
 
-### Backend
-
+A unified Dockerfile is included at the root level which serves both the frontend and backend.
 ```bash
-cd backend
-
-# Create virtual environment
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-# or: source .venv/bin/activate  # macOS/Linux
-
-# Install dependencies
-pip install -e .
-
-# Copy and configure env
-cp ../.env.example ../.env
-# Fill in ANTHROPIC_API_KEY, TAVILY_API_KEY, DATABASE_URL
-
-# Run migrations (requires running PostgreSQL)
-alembic upgrade head
-
-# Start server
-uvicorn app.main:app --reload --port 8000
+docker-compose up --build
 ```
-
-### Frontend
-
-```bash
-cd frontend
-
-pip install -r requirements.txt
-streamlit run app.py --server.port 8501
-```
+- **Backend**: `http://localhost:8000`
+- **Frontend**: `http://localhost:8501`
 
 ---
 
 ## Environment Variables
 
-| Variable | Description | Default |
+| Variable | Description | Example / Default |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | Anthropic Claude API key | `""` |
-| `OPENAI_API_KEY` | OpenAI API key (alternative) | `""` |
-| `LLM_PROVIDER` | `anthropic` or `openai` | `anthropic` |
-| `LLM_MODEL` | Model name | `claude-sonnet-4-20250514` |
-| `POSTGRES_HOST` | PostgreSQL hostname | `localhost` |
-| `POSTGRES_PORT` | PostgreSQL port | `5432` |
-| `POSTGRES_DB` | Database name | `eerly_agent` |
-| `POSTGRES_USER` | Database user | `eerly` |
-| `POSTGRES_PASSWORD` | Database password | `changeme` |
-| `DATABASE_URL` | Full async DB URL | `postgresql+asyncpg://...` |
-| `SYNC_DATABASE_URL` | Sync URL for Alembic/checkpointer | `postgresql://...` |
-| `TAVILY_API_KEY` | Tavily web search API key | `""` |
-| `LANGUAGETOOL_URL` | LanguageTool API endpoint | `https://api.languagetool.org/v2/check` |
+| `DB_USER` | Database user | `avnadmin` |
+| `DB_PASSWORD` | Database password | `YOUR_DB_PASSWORD` |
+| `DB_HOST` | Database host | `pg-something.aivencloud.com` |
+| `DB_PORT` | Database port | `26430` |
+| `DB_NAME` | Database name | `defaultdb` |
+| `LLM_PROVIDER` | `groq`, `openai`, or `gemini` | `groq` |
+| `LLM_MODEL` | Main agent model | `openai/gpt-oss-120b` |
+| `ROUTER_MODEL` | Fast model for skill router | `openai/gpt-oss-120b` |
+| `GROQ_API_KEY` | Groq API Key | `gsk_...` |
+| `OPENAI_API_KEY` | OpenAI API Key (if using OpenAI) | `sk-...` |
+| `GOOGLE_API_KEY` | Gemini API Key (if using Gemini) | `AIza...` |
+| `TAVILY_API_KEY` | Tavily web search API key | `tvly-...` |
 | `BACKEND_URL` | Backend URL for frontend | `http://localhost:8000` |
-| `SECRET_KEY` | App secret key | `change_this` |
-| `HISTORY_COMPRESSION_THRESHOLD` | Tokens before history compression | `4000` |
-| `MAX_HISTORY_TURNS` | Max turns to retain | `20` |
-| `CONTEXT_WINDOW_BUDGET` | Total token budget per LLM call | `16000` |
-| `RESPONSE_RESERVATION` | Tokens reserved for LLM response | `2000` |
 
 ---
 
-## Running Tests
+## API Documentation and Payload Examples
 
-```bash
-cd backend
+The backend provides a RESTful API built on FastAPI.
 
-# Unit tests only (no running backend required)
-pytest tests/unit/ -v
+### 1. Chat Endpoint (SSE Stream)
+**`POST /api/v1/chat`**
+Accepts a chat message and streams the AI's response using Server-Sent Events (SSE).
 
-# All tests (requires running backend + PostgreSQL)
-pytest tests/ -v
-
-# With coverage
-pytest tests/unit/ -v --cov=app --cov-report=term-missing
+**Request Payload:**
+```json
+{
+  "message": "Please review this python code: print('hello')",
+  "conversation_id": "optional-uuid-here",
+  "force_skill": null
+}
 ```
 
----
+**Response Stream:**
+```text
+data: {"event": "start", "conversation_id": "b3e34e56-1234..."}
 
-## API Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/v1/chat` | Send message, receive SSE stream |
-| `GET` | `/api/v1/skills` | List all registered skills |
-| `POST` | `/api/v1/skills/{id}/activate` | Force-activate a skill |
-| `POST` | `/api/v1/skills/reload` | Hot-reload skills from config |
-| `GET` | `/api/v1/conversations/{id}` | Get conversation metadata |
-| `GET` | `/api/v1/conversations/{id}/skill-sessions` | Get skill session history |
-| `GET` | `/api/v1/health` | Health check (DB, LLM, Tavily) |
-
-### Chat SSE Events
-
-```
-data: {"event": "start", "conversation_id": "..."}
 data: {"event": "node_update", "node": "skill_router"}
+
 data: {"event": "node_update", "node": "agent_node"}
-data: {"event": "final_response", "response": "...", "active_skill": "...", ...}
+
+data: {"event": "node_update", "node": "skill_finaliser"}
+
+data: {"event": "final_response", "conversation_id": "b3e34e56-1234...", "response": "This code looks good but lacks a main guard...", "active_skill": "code_reviewer", "skill_switched": false, "previous_skill": null, "tokens_used": 245, "output_format": "MARKDOWN"}
+
 data: [DONE]
 ```
 
----
+### 2. List Skills
+**`GET /api/v1/skills`**
+Returns a list of all dynamically loaded skills.
 
-## Demo Video
-
-[Demo video link](https://loom.com/your-demo-link-here) ← Replace with your recording
-
----
-
-## Skill Extension Guide
-
-Adding a new skill takes **5 steps** — zero graph changes required:
-
-### Step 1: Create the skill file
-
-```python
-# backend/app/agent/skills/my_new_skill.py
-from app.agent.skills.base import SkillDefinition
-from app.agent.tools.some_tool import some_tool
-
-my_skill = SkillDefinition(
-    skill_id="my_new_skill",
-    display_name="My New Skill",
-    icon="🚀",
-    system_prompt="You are a ... Your rules: ...",
-    tools=[some_tool],
-    output_format="MARKDOWN",
-    max_turns=20,
-    private_state_schema={"key": None, "list_key": []},
-    handoff_prompt="Summarise your session in 2-3 sentences.",
-)
+**Response:**
+```json
+[
+  {
+    "skill_id": "research_analyst",
+    "display_name": "Research Analyst",
+    "icon": "🔬",
+    "max_turns": 15,
+    "output_format": "MARKDOWN"
+  },
+  {
+    "skill_id": "code_reviewer",
+    "display_name": "Code Reviewer",
+    "icon": "🔍",
+    "max_turns": 20,
+    "output_format": "MARKDOWN"
+  }
+]
 ```
 
-### Step 2: Create any needed tools
+### 3. Force Activate Skill
+**`POST /api/v1/skills/{skill_id}/activate`**
+Forces a specific skill session to open for a conversation, overriding the automatic intent router.
 
-```python
-# backend/app/agent/tools/some_tool.py
-from langchain_core.tools import tool
+**Request:** `POST /api/v1/skills/sql_assistant/activate?conversation_id=abc` (Empty Body)
 
-@tool
-async def some_tool(input: str) -> str:
-    """Tool description for the LLM."""
-    return f"Result: {input}"
+**Response:**
+```json
+{
+  "status": "success",
+  "message": "Skill 'sql_assistant' force-activated for conversation 'abc'",
+  "skill_id": "sql_assistant",
+  "conversation_id": "abc"
+}
 ```
 
-### Step 3: Register in the registry
+### 4. Conversation Metadata
+**`GET /api/v1/conversations/{conversation_id}`**
 
-```python
-# backend/app/agent/skills/registry.py
-from app.agent.skills.my_new_skill import my_skill
-
-# In _register_defaults():
-self._skills[my_skill.skill_id] = my_skill
+**Response:**
+```json
+{
+  "conversation_id": "abc-123",
+  "total_turns": 5,
+  "active_skill": "sql_assistant",
+  "skill_switch_count": 2,
+  "token_usage_total": 4500
+}
 ```
 
-### Step 4: Add UI colours (optional)
+### 5. Skill Session History
+**`GET /api/v1/conversations/{conversation_id}/skill-sessions`**
+Returns the history of when each skill was active, and its final handoff summary.
 
-```python
-# frontend/app.py
-SKILL_COLORS["my_new_skill"] = "#FF6B6B"
-SKILL_ICONS["my_new_skill"] = "🚀"
+**Response:**
+```json
+[
+  {
+    "skill_id": "writing_coach",
+    "started_at": "2024-05-14 10:00:00.000000+00:00",
+    "ended_at": "2024-05-14 10:05:00.000000+00:00",
+    "turn_count": 3,
+    "handoff_summary": "Edited a poem about stars."
+  }
+]
 ```
 
-### Step 5: Done!
+### 6. Health Check
+**`GET /api/v1/health`**
+Verifies database, LLM provider, and tool connections.
 
-The `skill_router` will automatically classify user intent and route to your new skill. The `agent_node` will dynamically load it. No graph changes needed.
+**Response:**
+```json
+{
+  "status": "healthy",
+  "database": "connected",
+  "llm_provider": "groq",
+  "llm_model": "openai/gpt-oss-120b",
+  "tavily_api": "configured"
+}
+```
 
 ---
 
@@ -281,29 +294,28 @@ The `skill_router` will automatically classify user intent and route to your new
 
 ```
 eerly-multiskill-agent/
-├── docker-compose.yml
-├── .env.example
+├── pyproject.toml           # Unified monorepo build configs (uv & hatchling)
+├── docker-compose.yml       # Composed frontend & backend setup
+├── Dockerfile               # Unified container configuration
+├── .env.example             # Environment templates
 ├── backend/
-│   ├── pyproject.toml
-│   ├── alembic.ini
-│   ├── alembic/versions/001_initial.py
+│   ├── alembic.ini          # Migration config
+│   ├── main.py              # FastAPI application entry point
+│   ├── alembic/             # Database migrations
 │   └── app/
-│       ├── main.py          # FastAPI entry point
-│       ├── config.py        # Settings
-│       ├── database.py      # Async SQLAlchemy
-│       ├── models.py        # ORM models
-│       ├── schemas.py       # Pydantic schemas
-│       ├── agent/
-│       │   ├── graph.py     # LangGraph (1 agent_node!)
-│       │   ├── state.py     # AgentState TypedDict
-│       │   ├── nodes/       # 4 nodes total
-│       │   ├── skills/      # Skills as data
-│       │   └── tools/       # 8 tool implementations
-│       └── services/
-│           └── token_budget.py
+│       ├── config/          # Central DB URL generation & Engine
+│       ├── models/          # SQLAlchemy ORM models
+│       ├── schemas/         # Pydantic schemas for the API
+│       ├── api/v1/          # RESTful routing layers
+│       ├── services/        # Central LLM Factory, Token Budget
+│       └── agent/
+│           ├── graph.py     # LangGraph structure
+│           ├── state.py     # AgentState definition
+│           ├── nodes/       # Agent logic and tools execution
+│           ├── skills/      # Skill definitions
+│           └── tools/       # Tool implementations (Tavily, HTTP, etc)
 ├── frontend/
-│   └── app.py               # Streamlit UI
+│   └── app.py               # Streamlit application
 └── tests/
-    ├── unit/                # No DB required
-    └── integration/         # Requires running backend
+    └── ...                  # Integration and Unit tests
 ```

@@ -38,6 +38,9 @@ async def chat(
     convo = await get_or_create_conversation(db, conversation_id)
 
     async def event_stream():  # type: ignore[return]
+        # Dedicated DB session to prevent concurrency crash on save
+        from app.config import AsyncSessionLocal
+        
         graph = await get_graph()
         config = {"configurable": {"thread_id": conversation_id}, "recursion_limit": 25}
 
@@ -73,6 +76,10 @@ async def chat(
         yield _sse({"event": "start", "conversation_id": conversation_id})
 
         final_state = None
+        # Capture skill_states from skill_router output so we can read
+        # the generated handoff_summary and final_skill_state on skill switch.
+        live_skill_states: dict = input_state.get("skill_states", {})
+
         async for event in graph.astream(
             input_state, config=config, stream_mode="updates"
         ):
@@ -80,6 +87,9 @@ async def chat(
 
                 # ==== skill_router ====
                 if node_name == "skill_router":
+                    # Capture updated skill_states (contains _handoff_summary for prev skill)
+                    if node_output.get("skill_states"):
+                        live_skill_states = node_output["skill_states"]
                     detail = {
                         "event": "node_update",
                         "node": "skill_router",
@@ -183,31 +193,41 @@ async def chat(
             yield _sse(response_payload)
 
             # ==== Update conversation metadata ====
-            await record_turn(
-                db,
-                convo,
-                skill_id=skill_id,
-                tokens_used=tokens_used,
-                skill_switched=skill_switched,
-                previous_skill=previous_skill,
-            )
-
-            # ==== Track skill sessions ====
-            if skill_switched and previous_skill:
-                await close_skill_session(
-                    db,
-                    conversation_id=conversation_id,
-                    skill_id=previous_skill,
-                    handoff_summary=input_state["skill_states"]
-                    .get(previous_skill, {})
-                    .get("_handoff_summary"),
+            async with AsyncSessionLocal() as stream_db:
+                from app.services.conversation_service import get_or_create_conversation
+                convo_refresh = await get_or_create_conversation(stream_db, conversation_id)
+                
+                await record_turn(
+                    stream_db,
+                    convo_refresh,
+                    skill_id=skill_id,
+                    tokens_used=tokens_used,
+                    skill_switched=skill_switched,
+                    previous_skill=previous_skill,
                 )
-                if skill_id:
-                    await open_skill_session(db, conversation_id, skill_id)
-            elif skill_id and convo.total_turns == 1:
-                await open_skill_session(db, conversation_id, skill_id)
-            elif skill_id:
-                await increment_turn(db, conversation_id, skill_id)
+
+                # ==== Track skill sessions ====
+                if skill_switched and previous_skill:
+                    # Use live_skill_states (captured from skill_router output)
+                    # which contains the generated _handoff_summary and private state.
+                    prev_skill_state = live_skill_states.get(previous_skill, {})
+                    await close_skill_session(
+                        stream_db,
+                        conversation_id=conversation_id,
+                        skill_id=previous_skill,
+                        final_state={k: v for k, v in prev_skill_state.items() if not k.startswith("_")},
+                        handoff_summary=prev_skill_state.get("_handoff_summary"),
+                    )
+                    if skill_id:
+                        await open_skill_session(stream_db, conversation_id, skill_id)
+                        # Count the first turn of the new skill session
+                        await increment_turn(stream_db, conversation_id, skill_id)
+                elif skill_id and convo_refresh.total_turns == 1:
+                    # First ever turn — open session and count it
+                    await open_skill_session(stream_db, conversation_id, skill_id)
+                    await increment_turn(stream_db, conversation_id, skill_id)
+                elif skill_id:
+                    await increment_turn(stream_db, conversation_id, skill_id)
         else:
             logger.warning("==== CHAT DONE | NO final_response captured ====")
             yield _sse({"event": "error", "message": "Agent did not produce a final response"})

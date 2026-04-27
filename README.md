@@ -4,6 +4,11 @@
 
 A production-grade LangGraph-based conversational AI agent that dynamically switches between four skill personas through a **single `agent_node`**, with per-skill isolated state, PostgreSQL persistence, a FastAPI backend, and a Streamlit frontend.
 
+## 🎥 Demo Video
+Watch the agent seamlessly switch skills and maintain isolated states:
+
+[![Eerly Multi-Skill Agent Demo](https://img.youtube.com/vi/iS36bYcYXkU/0.jpg)](https://youtu.be/iS36bYcYXkU)
+
 ---
 
 ## Architecture Overview

@@ -5,6 +5,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.config import Base
+from app.models.conversation import Conversation
 
 
 class SkillSession(Base):
